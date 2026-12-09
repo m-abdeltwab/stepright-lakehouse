@@ -1,0 +1,28 @@
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!example.tfvars
+.terraform.tfstate.lock.info
+
+# Local test data & stateful generator tracker
+raw_sources/
+raw_batches/
+it_batches/
+generator_state.json
+
+# Python & testing artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.ruff_cache/
+
+# OS & IDE noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+EOF
