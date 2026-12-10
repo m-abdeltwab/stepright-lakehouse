@@ -1,0 +1,7 @@
+[project]
+name = "stepright-lakehouse"
+version = "0.1.0"
+requires-python = ">=2.12"
+dependencies = [
+    "faker>=3.0.1",
+]
