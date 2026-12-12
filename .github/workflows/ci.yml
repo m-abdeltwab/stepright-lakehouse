@@ -1,0 +1,71 @@
+name: CI - Pahse 1 Static Checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  python-lint:
+    name: Python Lint (Ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dev dependencies
+        run: uv sync --locked
+
+      - name: Run Ruff lint check
+        run: uv run ruff check .
+
+  terraform-validate:
+    name: Terraform Format & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Check HCL formatting
+        run: terraform fmt -check -recursive
+
+      - name: Validate Layer 1 (infra)
+        working-directory: infra
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate Layer 2 (infra-uc)
+        working-directory: infra-uc
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+  shell-check:
+    name: Bash Script Syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Bash syntax on scripts/
+        run: |
+          shopt -s nullglob
+          scripts=(scripts/*.sh)
+          if [ ${#scripts[@]} -eq 0 ]; then
+            echo "No .sh scripts found — skipping."
+            exit 0
+          fi
+          for f in "${scripts[@]}"; do
+            echo "Checking syntax: $f"
+            bash -n "$f"
+          done
