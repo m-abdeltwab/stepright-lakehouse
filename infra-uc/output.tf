@@ -13,3 +13,21 @@ output "external_locations" {
     }
   }
 }
+
+output "catalog_name" {
+  description = "Created Unity Catalog name."
+  value       = databricks_catalog.env.name
+}
+
+output "schema_names" {
+  description = "Created Lakehouse schema names."
+  value       = keys(databricks_schema.layers)
+}
+
+output "volume_paths" {
+  description = "Ready-to-use /Volumes/... paths."
+  value = {
+    raw     = "/Volumes/${databricks_catalog.env.name}/${databricks_schema.layers["landing"].name}/${databricks_volume.raw.name}"
+    staging = "/Volumes/${databricks_catalog.env.name}/${databricks_schema.layers["landing"].name}/${databricks_volume.staging.name}"
+  }
+}
