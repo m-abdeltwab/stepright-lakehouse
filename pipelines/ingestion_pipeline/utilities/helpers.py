@@ -11,11 +11,11 @@ def get_catalog() -> str:
     Configuration value has been set.
     """
     spark = SparkSession.getActiveSession()
-    return spark.conf.get("dev.catalog", "dev")
+    return spark.conf.get("stepright.catalog", "dev")
 
 
 def landing_path(subfolder: str) -> str:
     """Builds a path into this project's landing volume for a given source subfolder."""
 
     catalog = get_catalog()
-    return f"/Volume/{catalog}/landing/raw/{subfolder}"
+    return f"/Volumes/{catalog}/landing/raw/{subfolder}"

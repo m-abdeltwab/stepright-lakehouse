@@ -10,7 +10,7 @@ locked. Schema inference is for genuinely
 unknown or externally-evolving data, not this.
 """
 
-from pyspark import pipeline as dp
+from pyspark import pipelines as dp
 from pyspark.sql import functions as F
 from pyspark.sql.types import (
     BooleanType,
@@ -95,7 +95,7 @@ def _envelope_schema(row_schema: StructType) -> StructType:
     )
 
 
-def __read_cdc_bronze(subfolder: str, row_schema: StructType):
+def _read_cdc_bronze(subfolder: str, row_schema: StructType):
     """
     Reads a CDC source from the landing volume into a bronze table.
 
@@ -108,29 +108,27 @@ def __read_cdc_bronze(subfolder: str, row_schema: StructType):
         .option("cloudFiles.format", "json")
         .schema(_envelope_schema(row_schema))
         .load(landing_path(subfolder))
-        .withColumn("_ingestion_at", F.current_timestamp())
+        .withColumn("_ingested_at", F.current_timestamp())
         .withColumn("_source_file", F.col("_metadata.file_path"))
     )
 
 
-@dp.table(
-    name="bronze_orders", comment="Raw Debezium CDC envelope for orders table, exactly as it arrived from the source."
-)
-def bronze_orders():
-    return __read_cdc_bronze("orders_cdc", ORDERS_ROW_SCHEMA)
+@dp.table(name="orders", comment="Raw Debezium CDC envelope for orders table, exactly as it arrived from the source.")
+def orders():
+    return _read_cdc_bronze("orders_cdc", ORDERS_ROW_SCHEMA)
 
 
 @dp.table(
-    name="bronze_order_items",
+    name="order_items",
     comment="Raw Debezium CDC envelope for order_items table, exactly as it arrived from the source.",
 )
-def bronze_order_items():
-    return __read_cdc_bronze("order_items_cdc", ORDER_ITEMS_ROW_SCHEMA)
+def order_items():
+    return _read_cdc_bronze("order_items_cdc", ORDER_ITEMS_ROW_SCHEMA)
 
 
 @dp.table(
-    name="bronze_customers",
+    name="customers",
     comment="Raw Debezium CDC envelope for customers table, exactly as it arrived from the source.",
 )
-def bronze_customers():
-    return __read_cdc_bronze("customers_cdc", CUSTOMERS_ROW_SCHEMA)
+def customers():
+    return _read_cdc_bronze("customers_cdc", CUSTOMERS_ROW_SCHEMA)
