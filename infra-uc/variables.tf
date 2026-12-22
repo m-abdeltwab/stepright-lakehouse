@@ -91,9 +91,14 @@ variable "schemas" {
   description = "Map of Medallion schema names -> descriptions inside the catalog"
   type        = map(string)
   default = {
-    "landing" = "Raw incoming cloud files (External Volumes ONLY — zero Delta tables!)"
-    "bronze"  = "Raw ingested soruce tables and structural quarantine tables"
-    "sivler"  = "Cleaned, conformed, SCD1/SCD2 and PII-masked tables"
-    "gold"    = "Business-ready analytical marts and Materialized Views"
+    "landing"    = "Raw incoming cloud files (External Volumes ONLY — zero Delta tables!)"
+    "bronze"     = "Raw ingested soruce tables and structural quarantine tables"
+    "silver"     = "Cleaned, conformed, SCD1/SCD2 and PII-masked tables"
+    "gold"       = "Business-ready analytical marts and Materialized Views"
+    "monitoring" = "Data quality metrics, orphan checks and pipeline observability"
+
+
+
+
   }
 }
