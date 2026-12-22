@@ -13,15 +13,14 @@ unknown or externally-evolving data, not this.
 from pyspark import pipeline as dp
 from pyspark.sql import functions as F
 from pyspark.sql.types import (
-    StructType,
-    StructField,
-    StringType,
+    BooleanType,
     DoubleType,
     LongType,
-    BooleanType,
+    StringType,
+    StructField,
+    StructType,
 )
-
-from utilities.helpers import get_catalog, landing_path
+from utilities.helpers import landing_path
 
 ORDERS_ROW_SCHEMA = StructType(
     [
