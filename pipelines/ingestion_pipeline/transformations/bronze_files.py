@@ -14,16 +14,14 @@ complexity with no purpose.
 from pyspark import pipelines as dp
 from pyspark.sql import functions as F
 from pyspark.sql.types import (
-    StructType,
-    StructField,
-    StringType,
-    LongType,
-    DoubleType,
     BooleanType,
+    DoubleType,
+    LongType,
+    StringType,
+    StructField,
+    StructType,
 )
-
 from utilities.helpers import landing_path
-
 
 CATEGORIES_SCHEMA = StructType(
     [
