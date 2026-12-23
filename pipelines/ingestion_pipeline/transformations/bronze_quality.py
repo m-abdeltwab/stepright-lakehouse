@@ -29,7 +29,7 @@ def quarantine_rule(rules: dict) -> str:
     return "NOT({0})".format(" AND ".join(rules.values()))
 
 
-@dp.table(private=True, partition_by=["is_quarantined"])
+@dp.table(private=True, partition_cols=["is_quarantined"])
 @dp.expect_all(ORDERS_RULES)
 def orders_quality_check():
     return spark.readStream.table("bronze.orders").withColumn("is_quarantined", expr(quarantine_rule(ORDERS_RULES)))
@@ -111,7 +111,7 @@ def order_items_quarantined():
 CUSTOMERS_RULES = {
     "valid_customer_id": "after.customer_id IS NOT NULL",
     "valid_email": "after.email IS NOT NULL",
-    "valid_loyalty_tier": "after.loyalty_tier IS NULL OR after.loyalty_tier IN ('bronze', 'silver', 'gold', 'platinum')"
+    "valid_loyalty_tier": "after.loyalty_tier IS NULL OR after.loyalty_tier IN ('bronze', 'silver', 'gold', 'platinum')",
 }
 
 
