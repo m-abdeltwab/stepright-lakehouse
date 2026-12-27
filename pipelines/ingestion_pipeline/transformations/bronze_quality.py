@@ -7,42 +7,43 @@ from pyspark.sql.functions import expr
 
 
 ORDERS_RULES = {
-    "valid_order_id": "after.order_id IS NOT NULL",
-    "valid_customer_ref": "after.customer_id IS NOT NULL",
+    "valid_order_id": "(op IS NOT NULL AND op = 'd') OR after.order_id IS NOT NULL",
+    "valid_customer_ref": "(op IS NOT NULL AND op IN ('u', 'd')) OR after.customer_id IS NOT NULL",
     "valid_total_amount": "after.total_amount IS NULL OR after.total_amount >= 0",
 }
 
 
-def quarantine_rule(rules: dict) -> str:
+def quarantine_rule(rules: dict[str, str]) -> str:
     """
     True if ANY rule failed — the row belongs in quarantine.
 
-    An empty rules dict is a real edge case, not a hypothetical one — it would
-    previously have produced "NOT()", which is invalid SQL, not "nothing
-    fails," the way an empty dict might look like it should behave. Guarded
-    explicitly rather than left to fail confusingly deep inside a pipeline run.
+    Wraps each rule in parentheses before joining with AND so SQL's
+    operator precedence (AND before OR) cannot break rules that contain OR.
+    Also guards against an empty rules dict, which would otherwise produce
+    invalid SQL ("NOT()").
     """
     if not rules:
         raise ValueError(
             'quarantine_rule() requires at least one rule — an empty dict would produce invalid SQL ("NOT()").'
         )
-    return "NOT({0})".format(" AND ".join(rules.values()))
+    all_rules_pass = " AND ".join(f"({rule})" for rule in rules.values())
+    return f"NOT({all_rules_pass})"
 
 
 @dp.table(private=True, partition_cols=["is_quarantined"])
 @dp.expect_all(ORDERS_RULES)
 def orders_quality_check():
-    return spark.readStream.table("bronze.orders").withColumn("is_quarantined", expr(quarantine_rule(ORDERS_RULES)))
+    return spark.readStream.table("orders").withColumn("is_quarantined", expr(quarantine_rule(ORDERS_RULES)))
 
 
 @dp.table(comment="Orders that passed quality checks")
 def orders_valid():
-    return spark.readStream.table("bronze.orders_quality_check").filter("is_quarantined = false")
+    return spark.readStream.table("orders_quality_check").filter("is_quarantined = false")
 
 
 @dp.table(comment="Orders that failed quality checks")
 def orders_quarantined():
-    return spark.readStream.table("bronze.orders_quality_check").filter("is_quarantined = true")
+    return spark.readStream.table("orders_quality_check").filter("is_quarantined = true")
 
 
 # ---------------------------------------------------------------------------
@@ -59,17 +60,17 @@ PRODUCTS_RULES = {
 @dp.table(private=True, partition_cols=["is_quarantined"])
 @dp.expect_all(PRODUCTS_RULES)
 def products_quality_check():
-    return spark.readStream.table("bronze.products").withColumn("is_quarantined", expr(quarantine_rule(PRODUCTS_RULES)))
+    return spark.readStream.table("products").withColumn("is_quarantined", expr(quarantine_rule(PRODUCTS_RULES)))
 
 
 @dp.table(comment="Products that passed every structural quality check")
 def products_valid():
-    return spark.readStream.table("bronze.products_quality_check").filter("is_quarantined = false")
+    return spark.readStream.table("products_quality_check").filter("is_quarantined = false")
 
 
 @dp.table(comment="Products that failed at least one structural quality check. Published — monitored in L19.")
 def products_quarantined():
-    return spark.readStream.table("bronze.products_quality_check").filter("is_quarantined = true")
+    return spark.readStream.table("products_quality_check").filter("is_quarantined = true")
 
 
 # ---------------------------------------------------------------------------
@@ -77,9 +78,9 @@ def products_quarantined():
 # ---------------------------------------------------------------------------
 
 ORDER_ITEMS_RULES = {
-    "valid_order_item_id": "after.order_item_id IS NOT NULL",
-    "valid_order_ref": "after.order_id IS NOT NULL",
-    "valid_product_ref": "after.product_id IS NOT NULL",
+    "valid_order_item_id": "(op IS NOT NULL AND op = 'd') OR after.order_item_id IS NOT NULL",
+    "valid_order_ref": "(op IS NOT NULL AND op IN ('u', 'd')) OR after.order_id IS NOT NULL",
+    "valid_product_ref": "(op IS NOT NULL AND op IN ('u', 'd')) OR after.product_id IS NOT NULL",
     "valid_quantity": "after.quantity IS NULL OR after.quantity > 0",
 }
 
@@ -87,7 +88,7 @@ ORDER_ITEMS_RULES = {
 @dp.table(private=True, partition_cols=["is_quarantined"])
 @dp.expect_all(ORDER_ITEMS_RULES)
 def order_items_quality_check():
-    return spark.readStream.table("bronze.order_items").withColumn(
+    return spark.readStream.table("order_items").withColumn(
         "is_quarantined", expr(quarantine_rule(ORDER_ITEMS_RULES))
     )
 
@@ -96,12 +97,12 @@ def order_items_quality_check():
     comment="Order items that passed every structural quality check. Published — read by Silver from Module 3 onward."
 )
 def order_items_valid():
-    return spark.readStream.table("bronze.order_items_quality_check").filter("is_quarantined = false")
+    return spark.readStream.table("order_items_quality_check").filter("is_quarantined = false")
 
 
 @dp.table(comment="Order items that failed at least one structural quality check. Published — monitored in L19.")
 def order_items_quarantined():
-    return spark.readStream.table("bronze.order_items_quality_check").filter("is_quarantined = true")
+    return spark.readStream.table("order_items_quality_check").filter("is_quarantined = true")
 
 
 # ---------------------------------------------------------------------------
@@ -109,16 +110,18 @@ def order_items_quarantined():
 # ---------------------------------------------------------------------------
 
 CUSTOMERS_RULES = {
-    "valid_customer_id": "after.customer_id IS NOT NULL",
-    "valid_email": "after.email IS NOT NULL",
-    "valid_loyalty_tier": "after.loyalty_tier IS NULL OR after.loyalty_tier IN ('bronze', 'silver', 'gold', 'platinum')",
+    "valid_customer_id": "(op IS NOT NULL AND op = 'd') OR after.customer_id IS NOT NULL",
+    "valid_email": "(op IS NOT NULL AND op IN ('u', 'd')) OR after.email IS NOT NULL",
+    "valid_loyalty_tier": (
+        "after.loyalty_tier IS NULL OR after.loyalty_tier IN ('bronze', 'silver', 'gold', 'platinum')"
+    ),
 }
 
 
 @dp.table(private=True, partition_cols=["is_quarantined"])
 @dp.expect_all(CUSTOMERS_RULES)
 def customers_quality_check():
-    return spark.readStream.table("bronze.customers").withColumn(
+    return spark.readStream.table("customers").withColumn(
         "is_quarantined", expr(quarantine_rule(CUSTOMERS_RULES))
     )
 
@@ -127,12 +130,12 @@ def customers_quality_check():
     comment="Customers that passed every structural quality check. Published — read by Silver from Module 3 onward."
 )
 def customers_valid():
-    return spark.readStream.table("bronze.customers_quality_check").filter("is_quarantined = false")
+    return spark.readStream.table("customers_quality_check").filter("is_quarantined = false")
 
 
 @dp.table(comment="Customers that failed at least one structural quality check. Published — monitored in L19.")
 def customers_quarantined():
-    return spark.readStream.table("bronze.customers_quality_check").filter("is_quarantined = true")
+    return spark.readStream.table("customers_quality_check").filter("is_quarantined = true")
 
 
 # ---------------------------------------------------------------------------
@@ -145,19 +148,19 @@ CATEGORIES_RULES = {"valid_category_id": "category_id IS NOT NULL", "valid_categ
 @dp.table(private=True, partition_cols=["is_quarantined"])
 @dp.expect_all(CATEGORIES_RULES)
 def categories_quality_check():
-    return spark.readStream.table("bronze.categories").withColumn(
+    return spark.readStream.table("categories").withColumn(
         "is_quarantined", expr(quarantine_rule(CATEGORIES_RULES))
     )
 
 
 @dp.table(comment="Categories that passed every structural quality check. ")
 def categories_valid():
-    return spark.readStream.table("bronze.categories_quality_check").filter("is_quarantined = false")
+    return spark.readStream.table("categories_quality_check").filter("is_quarantined = false")
 
 
 @dp.table(comment="Categories that failed at least one structural quality check. Published — monitored in L19.")
 def categories_quarantined():
-    return spark.readStream.table("bronze.categories_quality_check").filter("is_quarantined = true")
+    return spark.readStream.table("categories_quality_check").filter("is_quarantined = true")
 
 
 # ---------------------------------------------------------------------------
@@ -174,19 +177,19 @@ CLICKSTREAM_RULES = {
 @dp.table(private=True, partition_cols=["is_quarantined"])
 @dp.expect_all(CLICKSTREAM_RULES)
 def clickstream_quality_check():
-    return spark.readStream.table("bronze.clickstream").withColumn(
+    return spark.readStream.table("clickstream").withColumn(
         "is_quarantined", expr(quarantine_rule(CLICKSTREAM_RULES))
     )
 
 
 @dp.table(comment="Clickstream events that passed every structural quality check.")
 def clickstream_valid():
-    return spark.readStream.table("bronze.clickstream_quality_check").filter("is_quarantined = false")
+    return spark.readStream.table("clickstream_quality_check").filter("is_quarantined = false")
 
 
 @dp.table(comment="Clickstream events that failed at least one structural quality check. Published — monitored in L19.")
 def clickstream_quarantined():
-    return spark.readStream.table("bronze.clickstream_quality_check").filter("is_quarantined = true")
+    return spark.readStream.table("clickstream_quality_check").filter("is_quarantined = true")
 
 
 # ---------------------------------------------------------------------------
@@ -203,16 +206,16 @@ INVENTORY_RULES = {
 @dp.table(private=True, partition_cols=["is_quarantined"])
 @dp.expect_all(INVENTORY_RULES)
 def inventory_quality_check():
-    return spark.readStream.table("bronze.inventory").withColumn(
+    return spark.readStream.table("inventory").withColumn(
         "is_quarantined", expr(quarantine_rule(INVENTORY_RULES))
     )
 
 
 @dp.table(comment="Inventory snapshots that passed every structural quality check")
 def inventory_valid():
-    return spark.readStream.table("bronze.inventory_quality_check").filter("is_quarantined = false")
+    return spark.readStream.table("inventory_quality_check").filter("is_quarantined = false")
 
 
 @dp.table(comment="Inventory snapshots that failed at least one structural quality check.")
 def inventory_quarantined():
-    return spark.readStream.table("bronze.inventory_quality_check").filter("is_quarantined = true")
+    return spark.readStream.table("inventory_quality_check").filter("is_quarantined = true")

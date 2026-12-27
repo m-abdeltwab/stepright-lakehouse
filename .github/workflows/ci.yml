@@ -1,4 +1,4 @@
-name: CI - Pahse 1 Static Checks
+name: CI - Static Checks
 
 on:
   pull_request:

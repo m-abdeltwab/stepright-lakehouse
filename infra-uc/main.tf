@@ -60,5 +60,3 @@ resource "databricks_volume" "staging" {
   storage_location = "${trimsuffix(databricks_external_location.containers["staging"].url, "/")}/${var.catalog_name}"
   comment          = "Temporary batch staging dock before copying into raw"
 }
-
-

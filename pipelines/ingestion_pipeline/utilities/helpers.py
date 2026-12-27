@@ -5,7 +5,7 @@ def get_catalog() -> str:
     """
     Returns the target catalog for this pipeline run.
 
-    Reads the 'dev.catalog' key from the pipeline's Configuration field
+    Reads the 'stepright.catalog' key from the pipeline's Configuration field
     (set per DABs target from Module 6 onward — dev, uat, or prod). Defaults to
     'dev' so the pipeline still works during interactive development, before any
     Configuration value has been set.

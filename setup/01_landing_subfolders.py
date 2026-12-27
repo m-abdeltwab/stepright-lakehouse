@@ -4,8 +4,9 @@
 
 # COMMAND ----------
 
-catalog = "dev"
-assert catalog and catalog.strip(), "catalog must be non-empty!"
+dbutils.widgets.text("catalog", "dev", "Catalog")
+catalog = dbutils.widgets.get("catalog").strip()
+assert catalog, "Widget 'catalog' must be non-empty!"
 
 landing_root = f"/Volumes/{catalog}/landing/raw"
 

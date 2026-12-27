@@ -1,6 +1,6 @@
 output "resource_group_name" {
   description = "Name of the created Azure Resource Group"
-  value       = azurerm_resource_group.main
+  value       = azurerm_resource_group.main.name
 }
 
 output "location" {
@@ -43,5 +43,3 @@ output "databricks_workspace_resource_id" {
   description = "Azure Resource ID of the Databricks Workspace — needed by Stage 6 (infra-uc) Databricks Terraform provider."
   value       = azurerm_databricks_workspace.main.id
 }
-
-

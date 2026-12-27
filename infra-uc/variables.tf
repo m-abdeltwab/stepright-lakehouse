@@ -96,9 +96,5 @@ variable "schemas" {
     "silver"     = "Cleaned, conformed, SCD1/SCD2 and PII-masked tables"
     "gold"       = "Business-ready analytical marts and Materialized Views"
     "monitoring" = "Data quality metrics, orphan checks and pipeline observability"
-
-
-
-
   }
 }
