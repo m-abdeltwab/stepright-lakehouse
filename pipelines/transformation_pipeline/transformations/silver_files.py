@@ -130,6 +130,6 @@ INVENTORY_RULES = {
 def inventory():
     return (
         spark.readStream.table(bronze_table("inventory_valid"))
-        .withColumn("snapshot_date", F.col("snapshot_date").cast("date"))
+        .withColumn("snapshot_date", col("snapshot_date").cast("date"))
         .drop(*BRONZE_METADATA_COLS)
     )
