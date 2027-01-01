@@ -104,7 +104,7 @@ CLICKSTREAM_RULES = {
 def clickstream():
     return (
         spark.readStream.table(bronze_table("clickstream_valid"))
-        .withColumn("event_timestamp", F.col("event_timestamp").cast("timestamp"))
+        .withColumn("event_timestamp", col("event_timestamp").cast("timestamp"))
         .drop(*BRONZE_METADATA_COLS)
     )
 
