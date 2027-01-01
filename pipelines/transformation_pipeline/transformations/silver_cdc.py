@@ -1,6 +1,6 @@
 from pyspark import pipelines as dp
 from pyspark.sql.functions import coalesce, col, expr
-from utitiles.helpers import bronze_table
+from utilities.helpers import bronze_table
 
 # ---------------------------------------------------------------------------
 # orders — SCD Type 2, report-only business rules
