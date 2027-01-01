@@ -1,20 +1,35 @@
+"""
+Silver layer — file-based sources:
+  - products, categories : snapshot/reference sources -> AUTO CDC upsert (SCD Type 1),
+                           sequenced by Bronze's `_ingested_at` timestamp, with informational
+                           PRIMARY KEY constraints declared in `schema=`.
+  - clickstream, inventory: naturally additive event/time-series sources -> append-only
+                           Streaming Tables with date/timestamp casting and report-only rules.
+
+Reads strictly from `dev.bronze.<entity>_valid` and strips Bronze technical metadata
+(`_ingested_at`, `_source_file`, `is_quarantined`) so Silver exposes clean domain schemas.
+"""
+
 from pyspark import pipelines as dp
-from pyspark.sql.functions import col
+from pyspark.sql import functions as F
 from utilities.helpers import bronze_table
 
 BRONZE_METADATA_COLS = ["_ingested_at", "_source_file", "is_quarantined"]
+
+
 # ---------------------------------------------------------------------------
 # products — snapshot upsert (SCD Type 1), report-only margin rule, PK
 # ---------------------------------------------------------------------------
 
-# Don't sell shoes for less than we paid to make them!
-PRODUCTS_RULES = {"retail_above_cost": "retail_price > cost_price"}
+PRODUCTS_RULES = {
+    "retail_above_cost": "retail_price > cost_price",
+}
 
 
 @dp.temporary_view(comment="Typed products feed from bronze.products_valid for AUTO CDC SCD1 upsert.")
 def products_change_feed():
     return spark.readStream.table(bronze_table("products_valid")).withColumn(
-        "launch_date", col("launch_date").cast("date")
+        "launch_date", F.col("launch_date").cast("date")
     )
 
 
@@ -50,6 +65,7 @@ dp.create_auto_cdc_flow(
     except_column_list=BRONZE_METADATA_COLS,
 )
 
+
 # ---------------------------------------------------------------------------
 # categories — snapshot upsert (SCD Type 1), no business rule needed, PK
 # ---------------------------------------------------------------------------
@@ -83,15 +99,13 @@ dp.create_auto_cdc_flow(
     except_column_list=BRONZE_METADATA_COLS,
 )
 
+
 # ---------------------------------------------------------------------------
 # clickstream — append-only storefront event log, typed timestamp, 2 rules
 # ---------------------------------------------------------------------------
 
-
 CLICKSTREAM_RULES = {
-    # If a user completed a purchase, there MUST be an order_id. (A page_view having order_id = NULL is totally fine!)
     "purchase_has_order": "NOT (event_type = 'purchase' AND order_id IS NULL)",
-    # If a user viewed a product or added it to their cart, there MUST be a product_id.
     "product_event_has_product": "NOT (event_type IN ('product_view', 'add_to_cart') AND product_id IS NULL)",
 }
 
@@ -105,7 +119,7 @@ CLICKSTREAM_RULES = {
 def clickstream():
     return (
         spark.readStream.table(bronze_table("clickstream_valid"))
-        .withColumn("event_timestamp", col("event_timestamp").cast("timestamp"))
+        .withColumn("event_timestamp", F.col("event_timestamp").cast("timestamp"))
         .drop(*BRONZE_METADATA_COLS)
     )
 
@@ -115,9 +129,7 @@ def clickstream():
 # ---------------------------------------------------------------------------
 
 INVENTORY_RULES = {
-    # Available stock must equal total shoes on the shelf minus shoes already reserved for orders.
     "available_matches": "quantity_available = quantity_on_hand - quantity_reserved",
-    # You can't reserve more shoes than you physically have in the warehouse!
     "reserved_not_exceeding": "quantity_reserved <= quantity_on_hand",
 }
 
@@ -131,6 +143,6 @@ INVENTORY_RULES = {
 def inventory():
     return (
         spark.readStream.table(bronze_table("inventory_valid"))
-        .withColumn("snapshot_date", col("snapshot_date").cast("date"))
+        .withColumn("snapshot_date", F.col("snapshot_date").cast("date"))
         .drop(*BRONZE_METADATA_COLS)
     )

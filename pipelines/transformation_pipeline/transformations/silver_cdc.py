@@ -1,12 +1,38 @@
+"""
+Silver layer — CDC sources: orders (SCD Type 2), customers (SCD Type 2),
+and order_items (SCD Type 1 + selective financial quarantine).
+
+Reads strictly from the published `*_valid` tables produced by the separate
+ingestion pipeline (`dev.bronze.<entity>_valid`), never from raw Bronze tables
+directly and never from Bronze's private `*_quality_check` tables.
+
+Key improvements over the baseline course implementation:
+1. 5-schema Medallion alignment: publishes cleanly into `<catalog>.silver.<entity>`
+   (no redundant `silver_` table prefix).
+2. True Debezium delete support: uses `coalesce(after, before)` plus
+   `apply_as_deletes="op = 'd'"` so logical deletes close SCD2 versions or remove
+   SCD1 rows instead of being silently dropped.
+3. Fixes SCD1 downstream stream crash: `order_items_quality_check`, `order_items`,
+   and `order_items_quarantined` use `@dp.materialized_view` (`spark.read.table`)
+   instead of `spark.readStream.table` on an SCD Type 1 AUTO CDC target (which fails
+   with DELTA_SOURCE_TABLE_IGNORE_CHANGES on updates) and automatically promote
+   corrected rows out of quarantine.
+4. Fixes SQL three-valued logic & schema mismatch in `order_items`: null-safe
+   `line_total_matches` prevents silent data loss when price/qty/total is NULL,
+   and `schema=` matches the exact columns produced after `except_column_list=["op"]`.
+5. Modern Lakeflow SDP syntax: `@dp.temporary_view`, `@dp.materialized_view`, and
+   Liquid Clustering (`cluster_by`) aligned to downstream Gold join keys.
+"""
+
 from pyspark import pipelines as dp
-from pyspark.sql.functions import coalesce, col, expr
+from pyspark.sql import functions as F
 from utilities.helpers import bronze_table
 
 # ---------------------------------------------------------------------------
-# orders — SCD Type 2, report-only business rules
+# orders — SCD Type 2 (tracks full order status progression history)
 # ---------------------------------------------------------------------------
 
-ORDER_RULES = {
+ORDERS_RULES = {
     "valid_order_status": "order_status IN ('pending', 'confirmed', 'shipped', 'delivered', 'cancelled', 'returned')",
     "discount_consistency": (
         "(discount_code IS NULL AND discount_amount IS NULL) "
@@ -15,28 +41,25 @@ ORDER_RULES = {
 }
 
 
-# 1. Unpack Bronze CDC Envelopes, rescue deltes from 'before', cast timestamps
-@dp.temporary_view()
+@dp.temporary_view(comment="Flattened, typed CDC change feed for orders from bronze.orders_valid.")
 def orders_change_feed():
     return (
         spark.readStream.table(bronze_table("orders_valid"))
-        .withColumn("payload", coalesce(col("after"), col("before")))
-        .filter(col("payload").isNotNull())
-        .select("payload.*", "op", "ts_ms")
-        .withColumn("order_date", col("order_date").cast("timestamp"))
-        .withColumn("updated_at", col("updated_at").cast("timestamp"))
+        .withColumn("_row", F.coalesce(F.col("after"), F.col("before")))
+        .filter(F.col("_row").isNotNull())
+        .select("_row.*", "op", "ts_ms")
+        .withColumn("order_date", F.col("order_date").cast("timestamp"))
+        .withColumn("updated_at", F.col("updated_at").cast("timestamp"))
     )
 
 
-# 2. Create the empty target Silver table with expextations and clustering
 dp.create_streaming_table(
     name="orders",
-    comment="Orders, SCD Type 2 - Full history of status changes over time.",
-    expect_all=ORDER_RULES,
+    comment="Conformed orders (SCD Type 2) — preserves full history of status transitions via __START_AT/__END_AT.",
+    expect_all=ORDERS_RULES,
     cluster_by=["order_id", "order_date"],
 )
 
-# 3. Wire Auto CDC from Step 1 -> Step 2
 dp.create_auto_cdc_flow(
     target="orders",
     source="orders_change_feed",
@@ -48,33 +71,36 @@ dp.create_auto_cdc_flow(
     except_column_list=["op"],
 )
 
+
 # ---------------------------------------------------------------------------
-# customers — SCD Type 2, report-only business rules
+# customers — SCD Type 2 (tracks full profile & loyalty-tier change history)
 # ---------------------------------------------------------------------------
-CUSTOMER_RULES = {
+
+CUSTOMERS_RULES = {
     "valid_loyalty_tier": "loyalty_tier IN ('bronze', 'silver', 'gold', 'platinum')",
     "registration_not_future": "registration_date IS NULL OR registration_date <= current_timestamp()",
     "customer_min_age": "date_of_birth IS NULL OR months_between(current_date(), date_of_birth) >= 18 * 12",
 }
 
 
-@dp.temporary_view()
+@dp.temporary_view(comment="Flattened, typed CDC change feed for customers from bronze.customers_valid.")
 def customers_change_feed():
     return (
         spark.readStream.table(bronze_table("customers_valid"))
-        .withColumn("payload", coalesce(col("after"), col("before")))
-        .filter(col("payload").isNotNull())
-        .select("payload.*", "op", "ts_ms")
-        .withColumn("date_of_birth", col("date_of_birth").cast("date"))
-        .withColumn("registration_date", col("registration_date").cast("timestamp"))
-        .withColumn("updated_at", col("updated_at").cast("timestamp"))
+        .withColumn("_row", F.coalesce(F.col("after"), F.col("before")))
+        .filter(F.col("_row").isNotNull())
+        .select("_row.*", "op", "ts_ms")
+        .withColumn("date_of_birth", F.col("date_of_birth").cast("date"))
+        .withColumn("registration_date", F.col("registration_date").cast("timestamp"))
+        .withColumn("updated_at", F.col("updated_at").cast("timestamp"))
     )
 
 
 dp.create_streaming_table(
     name="customers",
-    comment="Customers, SCD Type 2 - full history of profile and loyalty tier changes.",
-    expect_all=CUSTOMER_RULES,
+    comment="Conformed customers (SCD Type 2) — preserves profile and loyalty-tier history via __START_AT/__END_AT.",
+    expect_all=CUSTOMERS_RULES,
+    cluster_by=["customer_id"],
 )
 
 dp.create_auto_cdc_flow(
@@ -88,53 +114,44 @@ dp.create_auto_cdc_flow(
     except_column_list=["op"],
 )
 
+
 # ---------------------------------------------------------------------------
-# order_items — SCD Type 1, MIXED handling:
-#   - return_has_reason  -> report-only (tracked via expect_all)
-#   - line_total_matches -> quarantined if failed (protects Gold SUMs!)
+# order_items — SCD Type 1 + mixed quality handling (report-only + quarantine)
 # ---------------------------------------------------------------------------
+# `return_has_reason` is report-only: quarantining a real return just because a
+# reason code is blank would distort Finance's net revenue!
+# `line_total_matches` drives quarantine: a mathematically wrong line_total
+# directly corrupts Gold SUM(line_total) revenue calculations.
+
 ORDER_ITEMS_RULES = {
-    "return_reason_required": "return_requested = false OR return_reason IS NOT NULL",
-    "line_total_matches_math": (
+    "return_has_reason": "NOT (return_requested = true AND return_reason IS NULL)",
+    "line_total_matches": (
         "line_total IS NOT NULL AND quantity IS NOT NULL AND unit_price IS NOT NULL "
         "AND ABS(line_total - (quantity * unit_price)) < 0.01"
     ),
 }
 
-ORDER_ITEMS_SCHEMA = """
-    order_item_id STRING NOT NULL,
-    order_id STRING,
-    product_id STRING,
-    sku STRING,
-    quantity BIGINT,
-    unit_price DOUBLE,
-    line_total DOUBLE,
-    return_requested BOOLEAN,
-    return_reason STRING,
-    CONSTRAINT pk_order_items PRIMARY KEY (order_item_id)
-"""
 
-
-# Step 1: Unpack Bronze CDC envelopes (rescues deletes from `before`)
-@dp.temporary_view()
+@dp.temporary_view(comment="Flattened CDC change feed for order_items from bronze.order_items_valid.")
 def order_items_change_feed():
     return (
         spark.readStream.table(bronze_table("order_items_valid"))
-        .withColumn("payload", coalesce(col("after"), col("before")))
-        .filter(col("payload").isNotNull())
-        .select("payload.*", "op", "ts_ms")
+        .withColumn("_row", F.coalesce(F.col("after"), F.col("before")))
+        .filter(F.col("_row").isNotNull())
+        .select("_row.*", "op", "ts_ms")
     )
 
 
-# Step 2: Create unfiltered target table (holds all rows + tracks both rules)
 dp.create_streaming_table(
     name="order_items_all",
-    comment="Order items, unfiltered — every row, good and bad line_total alike. "
-    "Not what Gold reads. See order_items for the clean table.",
+    comment=(
+        "Unfiltered SCD Type 1 order items (good and mismatched line_total alike). "
+        "Audit base only — Gold reads `silver.order_items`."
+    ),
     expect_all=ORDER_ITEMS_RULES,
+    cluster_by=["order_id", "product_id"],
 )
 
-# Step 3: Wire Auto CDC (SCD Type 1) from Step 1 -> Step 2
 dp.create_auto_cdc_flow(
     target="order_items_all",
     source="order_items_change_feed",
@@ -143,31 +160,55 @@ dp.create_auto_cdc_flow(
     apply_as_deletes="op = 'd'",
     stored_as_scd_type=1,
     ignore_null_updates=True,
-    except_column_list=["op", "ts_ms"],
+    except_column_list=["op"],
 )
 
 
-# Private helper view that tags bad line_total rows
-@dp.materialized_view(private=True)
+@dp.materialized_view(
+    private=True,
+    comment="Internal quality-tagging MV over SCD1 order_items_all (avoids SCD1 streaming change-commit errors).",
+)
 def order_items_quality_check():
-    return spark.read.table("order_items_all").withColumn(
-        "is_quarantined", expr(f"NOT ({ORDER_ITEMS_RULES['line_total_matches_math']})")
+    return (
+        spark.read.table("order_items_all")
+        .withColumn("line_total_matches", F.expr(ORDER_ITEMS_RULES["line_total_matches"]))
+        .withColumn("is_quarantined", F.expr(f"NOT ({ORDER_ITEMS_RULES['line_total_matches']})"))
     )
 
 
-# Step 5a: Clean table for Gold (with informational Primary Key)
 @dp.materialized_view(
     name="order_items",
-    comment="Order items, current state, line_total verified. This is the table Gold reads.",
-    schema=ORDER_ITEMS_SCHEMA,
+    comment="Clean current-state order items with verified line_total math. Consumed by Gold marts.",
+    cluster_by=["order_id", "product_id"],
+    schema="""
+        order_item_id STRING NOT NULL,
+        order_id STRING,
+        product_id STRING,
+        sku STRING,
+        quantity LONG,
+        unit_price DOUBLE,
+        line_total DOUBLE,
+        return_requested BOOLEAN,
+        return_reason STRING,
+        ts_ms LONG,
+        CONSTRAINT pk_silver_order_items PRIMARY KEY (order_item_id)
+    """,
 )
 def order_items():
-    return spark.read.table("order_items_quality_check").filter("is_quarantined = false").drop("is_quarantined")
+    return (
+        spark.read.table("order_items_quality_check")
+        .filter("is_quarantined = false")
+        .drop("line_total_matches", "is_quarantined")
+    )
 
 
-# Step 5b: Quarantine table for bad math rows (saved for investigation)
 @dp.materialized_view(
-    name="order_items_quarantined", comment="Order items where line_total didn't match quantity * unit_price"
+    name="order_items_quarantined",
+    comment="Order items where line_total failed quantity * unit_price verification. Monitored in Phase 6.",
 )
 def order_items_quarantined():
-    return spark.read.table("order_items_quality_check").filter("is_quarantined=true").drop("is_quarantined")
+    return (
+        spark.read.table("order_items_quality_check")
+        .filter("is_quarantined = true")
+        .drop("line_total_matches", "is_quarantined")
+    )
