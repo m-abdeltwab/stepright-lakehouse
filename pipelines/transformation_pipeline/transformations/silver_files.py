@@ -2,7 +2,7 @@ from pyspark import pipelines as dp
 from pyspark.sql.functions import col
 from utilities.helpers import bronze_table
 
-BRONZE_METADATA_COLS = {"_ingested_at", "_source_file", "is_quarantined"}
+BRONZE_METADATA_COLS = ["_ingested_at", "_source_file", "is_quarantined"]
 # ---------------------------------------------------------------------------
 # products — snapshot upsert (SCD Type 1), report-only margin rule, PK
 # ---------------------------------------------------------------------------
@@ -21,7 +21,8 @@ def products_change_feed():
 dp.create_streaming_table(
     name="products",
     comment="Conformed product catalog (current state, SCD Type 1 upsert by product_id).",
-    expect_all=["product_id", "category_id"],
+    expect_all=PRODUCTS_RULES,
+    cluster_by=["product_id", "category_id"],
     schema="""
         product_id STRING NOT NULL,
         sku STRING,

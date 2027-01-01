@@ -7,10 +7,10 @@ from utilities.helpers import bronze_table
 # ---------------------------------------------------------------------------
 
 ORDER_RULES = {
-    "valid_order_status": ("order_status IN ('pending', 'confirmed', 'shipped', delivered', 'cancelled', 'returned')"),
+    "valid_order_status": "order_status IN ('pending', 'confirmed', 'shipped', 'delivered', 'cancelled', 'returned')",
     "discount_consistency": (
-        "(dicount_code IS NULL AND discount_amount IS NULL)"
-        "OR (dicount_code IS NOT NULL AND discount_amount IS NOT NULL AND discount_amount > 0)"
+        "(discount_code IS NULL AND discount_amount IS NULL) "
+        "OR (discount_code IS NOT NULL AND discount_amount IS NOT NULL AND discount_amount > 0)"
     ),
 }
 
@@ -53,8 +53,8 @@ dp.create_auto_cdc_flow(
 # ---------------------------------------------------------------------------
 CUSTOMER_RULES = {
     "valid_loyalty_tier": "loyalty_tier IN ('bronze', 'silver', 'gold', 'platinum')",
-    "registration_not_future": "registration_date <= current_timestamp",
-    "customer_min_age": "months_between(current_date(), date_of_birth) >= 18 * 12",
+    "registration_not_future": "registration_date IS NULL OR registration_date <= current_timestamp()",
+    "customer_min_age": "date_of_birth IS NULL OR months_between(current_date(), date_of_birth) >= 18 * 12",
 }
 
 
@@ -81,7 +81,7 @@ dp.create_auto_cdc_flow(
     target="customers",
     source="customers_change_feed",
     keys=["customer_id"],
-    seqence_by="ts_ms",
+    sequence_by="ts_ms",
     apply_as_deletes="op = 'd'",
     stored_as_scd_type=2,
     ignore_null_updates=True,
@@ -95,7 +95,10 @@ dp.create_auto_cdc_flow(
 # ---------------------------------------------------------------------------
 ORDER_ITEMS_RULES = {
     "return_reason_required": "return_requested = false OR return_reason IS NOT NULL",
-    "line_total_matches_math": "abd(line_total - (quantity * unit_price)) <= 0.01",
+    "line_total_matches_math": (
+        "line_total IS NOT NULL AND quantity IS NOT NULL AND unit_price IS NOT NULL "
+        "AND ABS(line_total - (quantity * unit_price)) < 0.01"
+    ),
 }
 
 ORDER_ITEMS_SCHEMA = """
@@ -148,7 +151,7 @@ dp.create_auto_cdc_flow(
 @dp.materialized_view(private=True)
 def order_items_quality_check():
     return spark.read.table("order_items_all").withColumn(
-        "is_quarantined", expr(f"NOT {ORDER_ITEMS_RULES['line_total_matches_math']}")
+        "is_quarantined", expr(f"NOT ({ORDER_ITEMS_RULES['line_total_matches_math']})")
     )
 
 
